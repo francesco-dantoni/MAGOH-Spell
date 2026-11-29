@@ -591,6 +591,7 @@ class MagohToGnaConverter:
         o["dtr_new"] = None
         if scelto and scelto[2] is None:
             o["dtr_new"] = scelto[0]          # non determinabile / non rilevabile
+            o["_dtr_senza_anni"] = True       # il Template non chiede DTSI/DTSF
             return
         di, df = num(o["dtsi"]), num(o["dtsf"])
         if di is None or df is None:
@@ -781,7 +782,14 @@ class MagohToGnaConverter:
             or lookup(self.mapping.get("DSCM_magoh_to_gna", {}), tip)
         tab_dsct = (self.map16.get("DSCT") or {}).get(self.dsct_attivo) or {}
         o["dsct"] = lookup(tab_dsct, tip)
-        if tip and not o["dsct"]:
+        # Tipologie senza lemma DSCT ma con una voce AMA decisa nel mapping:
+        # nel Template DSCT è collegato ad AMA, quindi la chiave va scritta direttamente.
+        o["_dsct_ama"] = "" if o["dsct"] else str(
+            lookup(self.map16.get("DSCT_AMA_da_tipologia") or {}, tip) or "")
+        if o["_dsct_ama"]:
+            c.note('DSCT: la tipologia MAGOH "%s" non ha un lemma DSCT; scritta la voce AMA %s '
+                   "(DSCT_AMA_da_tipologia)" % (tip, o["_dsct_ama"]))
+        elif tip and not o["dsct"]:
             c.avviso("dsct_ambiguo",
                      'DSCT non assegnato: la tipologia MAGOH "%s" non ha una corrispondenza certa '
                      "nel vocabolario %s del Template 1.6" % (tip, self.dsct_attivo), campo="DSCT")
@@ -845,7 +853,14 @@ class MagohToGnaConverter:
         o["rsr"] = F(r, "esecutore")
         o["fur"] = F(r, "funzionario_competente")
 
-        self.validate(o, c, self.REQUIRED_DSC)
+        # DSCT scritto come voce AMA (vedi sopra) conta come compilato.
+        # CMPD vuoto: nel pacchetto si usa l'anno di redazione del MOPR (CMA).
+        richiesti = [k for k in self.REQUIRED_DSC
+                     if not (k == "dsct" and o.get("_dsct_ama")) and k != "cmpd"]
+        if blank(o.get("cmpd")):
+            c.note("CMPD assente nella scheda MAGOH: nel pacchetto GNA si usa l'anno di "
+                   "redazione del MOPR (CMA)")
+        self.validate(o, c, richiesti)
         self._controlla_vocabolari(o, c, [("dscex", "DSCEX"), ("dscm", "DSCM"), ("dsct", "DSCT")])
 
         g = r.get("__geom", r.get("_geometry"))
@@ -1042,7 +1057,11 @@ class MagohToGnaConverter:
         o["adp"] = 1
         o["ssk"] = "Non validata"
 
-        self.validate(o, c, self.REQUIRED_MOSI)
+        # Il Template chiede DTSI e DTSF solo quando DTR_new è un periodo con anni:
+        # non con DTR_new vuoto né con «non determinabile» / «non rilevabile».
+        senza_anni = o.get("dtr_new") in (None, "") or o.get("_dtr_senza_anni")
+        self.validate(o, c, [k for k in self.REQUIRED_MOSI
+                             if not (senza_anni and k in ("dtsi", "dtsf"))])
         self._controlla_vocabolari(o, c, [("ogd", "OGD"), ("ogm", "OGM"), ("ogb", "OGB"),
                                           ("fntp", "FNTP"), ("nvct", "NVCT"), ("gel", "GEL")])
 

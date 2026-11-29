@@ -116,7 +116,7 @@
   "_alternativa": "Se per i non georeferenziati si preferisce dichiarare una posizione simbolica invece che approssimata, sostituire \"posizionamento approssimato\" con \"posizionamento con rappresentazione simbolica\" (GPM 3)."
  },
  "OGM_new_da_tipologia": {
-  "_nota": "Modalità di individuazione (OGM_new) quando la modalità MAGOH è una fonte («dati di archivio», «dati bibliografici»), che il Template non accetta in OGM_new: la fonte resta in FNTP e la modalità si ricava dal tipo di intervento. I tipi senza una modalità certa non sono elencati: il campo resta vuoto e il report lo segnala.",
+  "_nota": "Modalità di individuazione (OGM_new) quando la modalità MAGOH è una fonte («dati di archivio», «dati bibliografici»), che il Template non accetta in OGM_new: la fonte resta in FNTP e la modalità si ricava dal tipo di intervento. I tipi non elencati restano vuoti e il report lo segnala. «Recupero occasionale» e «Non specificato» → «fonti orali/notizia» (regola stabilita il 29/11/2026): di questi interventi resta la notizia del rinvenimento, non un'indagine sistematica. Il Template non ammette in OGM_new i lemmi 2 e 3 (fonti).",
   "Scavo preventivo": "scavo archeologico",
   "Scavo programmato": "scavo archeologico",
   "Scavo d'emergenza": "scavo archeologico",
@@ -126,6 +126,12 @@
   "Lettura elevati": "ricognizione archeologica/sopralluogo",
   "Carotaggio": "indagini geomorfologiche (carotaggi etc.)",
   "Indagine geofisica/geochimica": "prospezioni geofisiche",
-  "Telerilevamento": "fotointerpretazione/fotorestituzione"
+  "Telerilevamento": "fotointerpretazione/fotorestituzione",
+  "Recupero occasionale": "fonti orali/notizia",
+  "Non specificato": "fonti orali/notizia"
+ },
+ "DSCT_AMA_da_tipologia": {
+  "_nota": "DSCT per le tipologie MAGOH che non hanno un lemma DSCT corrispondente (vedi DSCT._ambigui). Nel Template 1.6.0 DSCT è collegato al vocabolario AMA: qui si indica direttamente la chiave AMA. «Non specificato» → 6 «ricognizione bibliografica e d'archivio»: è una scelta di lettura, perché queste schede derivano da notizie edite o d'archivio senza indicazione del tipo di intervento; da rivedere se il progetto le interpreta diversamente. Per lasciare il campo vuoto basta togliere la voce.",
+  "Non specificato": "6"
  }
 }

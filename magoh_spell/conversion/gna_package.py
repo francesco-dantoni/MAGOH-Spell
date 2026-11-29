@@ -20,6 +20,7 @@ import uuid
 import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from ..security import safe_extract
 from .entity_summary import GEN_MOSI_PUNTUALE
@@ -44,6 +45,51 @@ def nome_file_progetto(nome):
 
 def cpr_valido(cpr):
     return bool(CPR_REGEX.match(str(cpr or "").strip()))
+
+
+def chiavi_fur(valore):
+    """Chiavi FUR del MOPR, nell'ordine: da «{35}», «{35,12}», «35» o «35,12»."""
+    if _vuoto(valore):
+        return []
+    testo = str(valore).strip().strip("{}")
+    return [k.strip().strip('"') for k in testo.split(",") if k.strip().strip('"')]
+
+
+QUOTA_TEMPLATE = re.compile(r"^-?[0-9]+([.,][0-9]{1,2})?$")
+
+
+def _metri(valore):
+    return str(valore).strip().replace(".", ",")
+
+
+def quota_template(valore):
+    """Quota nella forma ammessa dal Template (al massimo due decimali).
+
+    Restituisce (valore, nota). Un valore già ammesso passa invariato; uno con
+    più decimali è arrotondato e la nota conserva il dato MAGOH esatto; uno non
+    numerico non viene scritto e la nota lo riporta.
+    """
+    if _vuoto(valore):
+        return None, ""
+    # il Template controlla trim(replace(MTAR, '–', '-')): un valore che passa così resta invariato
+    if QUOTA_TEMPLATE.match(str(valore).strip().replace("–", "-")):
+        return valore, ""
+    testo = re.sub(r"\s+", "", str(valore)).replace("–", "-")
+    if QUOTA_TEMPLATE.match(testo):
+        return testo, ""
+    try:
+        numero = Decimal(testo.replace(",", "."))
+    except InvalidOperation:
+        return None, "Profondità relativa nella scheda MAGOH: %s." % testo
+    if not numero.is_finite():
+        return None, "Profondità relativa nella scheda MAGOH: %s." % testo
+    arrotondato = numero.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return str(arrotondato), ("Profondità relativa nella scheda MAGOH: %s m "
+                              "(in MTAR arrotondata a due decimali)." % _metri(testo))
+
+
+def _unisci(*testi):
+    return "\n".join(t for t in (str(x).strip() for x in testi if not _vuoto(x)) if t) or None
 
 
 # ---------------------------------------------------------------- pacchetto
@@ -135,6 +181,20 @@ class PacchettoGNA:
 
     def _segnala(self, campo, motivo):
         self.da_completare.setdefault(campo, motivo)
+
+    def _fur_scheda(self, mopr):
+        """FUR di DSC e MOSI: sempre il funzionario attuale, cioè quello del MOPR.
+
+        Nel Template il campo delle DSC e dei MOSI è a scelta singola e ammette
+        soltanto i funzionari del MOPR: se il MOPR ne indica più di uno si scrive
+        il primo e lo si segnala.
+        """
+        chiavi = chiavi_fur(mopr.get("fur_key") or mopr.get("fur"))
+        if len(chiavi) > 1:
+            self._segnala("FUR", "il MOPR indica più funzionari (%s): nelle DSC e nei MOSI è "
+                                 "stato scritto il primo (%s); dove la scheda è di un altro "
+                                 "funzionario va cambiato nel Template" % (", ".join(chiavi), chiavi[0]))
+        return chiavi[0] if chiavi else None
 
     def _codici_luogo(self, comune, sigla, regione):
         """I codici ISTAT che il Template si aspetta al posto dei nomi."""
@@ -260,7 +320,8 @@ class PacchettoGNA:
             "GPT": mopr.get("gpt"), "GPM": mopr.get("gpm"), "GPBB": mopr.get("gpbb"),
             "MISZ": "area", "MISU": "mq",
             "DCMY": 3,
-            "FUR": '{' + str(mopr.get("fur") or '').strip('{}') + '}',
+            # scelta multipla: «{35}» o «{35,12}»; nessun funzionario → NULL, non «{}»
+            "FUR": ('{%s}' % ','.join(chiavi_fur(mopr.get("fur")))) if chiavi_fur(mopr.get("fur")) else None,
             "CMA": mopr.get("cma") or datetime.now().strftime("%Y"),
             "CMC": mopr.get("cmc"), "CMR": mopr.get("cmr"),
             "ADP": str(mopr.get('adp') or '1'), "RCGJ": "GNA",
@@ -269,7 +330,9 @@ class PacchettoGNA:
             "RCGH": str(uuid.uuid4()),
             "ENTE": mopr.get("ente"),
             "CAN": mopr.get("note"),
-            "presa_visione": bool(mopr.get("presa_visione")),
+            # regola del progetto (29/11/2026): la presa visione dell'obbligo di
+            # scaricare i MOSI già presenti è sempre dichiarata, come vuole il Template.
+            "presa_visione": True,
             "upload_ok": False,
         }
         attrs = scrittore._traduci("MOPR", attrs, scrittore.CHIAVI_MOPR)
@@ -284,6 +347,7 @@ class PacchettoGNA:
         righe = []
         dsch_per_intervento = {}
         tab_dsct = self.mappe.get("DSCT_via_AMA") or {}
+        profondita_in_nota = 0
         for r in risultato.dsc:
             dsch = str(uuid.uuid4())
             src = str(r.get("_source_idscheda") or r.get("_source_id") or "")
@@ -293,11 +357,26 @@ class PacchettoGNA:
             cod_reg, cod_prov, pro_com = self._codici_luogo(
                 r.get("pvcc"), r.get("pvcp"), r.get("pvcr"))
             dsct = r.get("dsct")
-            dsct_ama = tab_dsct.get(str(dsct)) if dsct else None
+            # senza lemma DSCT il convertitore può indicare direttamente la voce AMA
+            dsct_ama = tab_dsct.get(str(dsct)) if dsct else (r.get("_dsct_ama") or None)
             if dsct and not dsct_ama:
                 self._segnala("DSCT", 'la tipologia "%s" non ha una corrispondenza nel '
                                       "vocabolario AMA, a cui il Template collega DSCT" % dsct)
             anno = r.get("dscy") or ""
+            # Il Template vuole la quota 0 di riferimento (MTA0) ogni volta che c'è la
+            # profondità relativa (MTAR). MAGOH non la registra: la profondità va in
+            # nota (MTAS) e MTAR resta vuoto (regola del progetto, 29/11/2026).
+            mtar, mtas = r.get("mtar"), r.get("mtas")
+            if not _vuoto(mtar) and _vuoto(r.get("mta0")):
+                mtas = _unisci(mtas, "Profondità massima raggiunta, relativa: %s m. Quota 0 di "
+                                     "riferimento non indicata nella scheda MAGOH." % _metri(mtar))
+                mtar = None
+                profondita_in_nota += 1
+            if _vuoto(mtar) and _vuoto(r.get("mtam")) and str(anno).isdigit() and int(anno) >= 2024:
+                self._segnala("MTA0 / MTAR",
+                              "per gli scavi dal 2024 il Template chiede la profondità raggiunta: "
+                              "quota assoluta (MTAM) oppure profondità relativa (MTAR) con la quota 0 "
+                              "di riferimento (MTA0); da completare nel Template")
             attrs = {
                 "TSK": "DSC", "LIR": "I", "ESC": "GNA",
                 "DSCV": r.get("dscv"),
@@ -317,12 +396,13 @@ class PacchettoGNA:
                 "GEP": "WGS84",
                 "GPT": r.get("gpt"), "GPM": r.get("gpm"), "GPBB": r.get("gpbb"),
                 "BIBM": r.get("bibm"),
-                "MTAR": r.get("mtar"),
+                "MTAR": mtar,
+                "MTAS": mtas,
                 "ADSP": "1",
-                "CMPD": r.get("cmpd") or mopr.get("cma"),
+                "CMPD": r.get("cmpd") or mopr.get("cma") or datetime.now().strftime("%Y"),
                 "CMPN": mopr.get("cmc"),
                 "RSR": r.get("rsr") or mopr.get("cmr"),
-                "FUR": mopr.get("fur_key"),
+                "FUR": self._fur_scheda(mopr),
                 "CPR_MOPR": cpr,
                 "DSCEX": r.get("dscex"),
             }
@@ -333,6 +413,10 @@ class PacchettoGNA:
                                         if k != "DSCT"})
             attrs["DSCT"] = valore_dsct
             righe.append((attrs, r.get("_geometry")))
+        if profondita_in_nota:
+            self.avvisi.append("DSC: in %d schede la profondità relativa è scritta in MTAS, perché "
+                               "la scheda MAGOH non indica la quota 0 di riferimento (MTA0)"
+                               % profondita_in_nota)
         if righe and _vuoto(mopr.get("cmc")):
             self._segnala("CMPN", "il compilatore delle DSC è quello della scheda di progetto (MOPR), "
                                   "che non lo indica")
@@ -358,6 +442,8 @@ class PacchettoGNA:
                                            else ("id_viarch", ""))
                 cod_reg, cod_prov, pro_com = self._codici_luogo(
                     r.get("lcc"), r.get("lcp"), r.get("lcr"))
+                mtar, nota_quota = quota_template(r.get("mtar"))
+                mtas = _unisci(r.get("mtas"), nota_quota)
                 dtr = r.get("dtr")
                 dtsi, dtsf = r.get("dtsi"), r.get("dtsf")
                 if _vuoto(dtsi) or _vuoto(dtsf):
@@ -366,7 +452,9 @@ class PacchettoGNA:
                         dtsi = a
                     if _vuoto(dtsf) and b is not None:
                         dtsf = b
-                    if _vuoto(dtsi) or _vuoto(dtsf):
+                    # come il Template: le date servono solo se DTR_new è un periodo con anni
+                    richieste = not (_vuoto(r.get("dtr_new")) or r.get("_dtr_senza_anni"))
+                    if richieste and (_vuoto(dtsi) or _vuoto(dtsf)):
                         self._segnala("DTSI / DTSF",
                                       "cronologia specifica assente e non deducibile dal periodo: "
                                       "va completata nel Template")
@@ -402,8 +490,8 @@ class PacchettoGNA:
                     "BPT": "dato non disponibile",
                     "NVCT": r.get("nvct"),
                     "BIBM": r.get("bibm"),
-                    "MTAM": r.get("mtam"), "MTAR": r.get("mtar"),
-                    "FUR": mopr.get("fur_key"),
+                    "MTAM": r.get("mtam"), "MTAR": mtar, "MTAS": mtas,
+                    "FUR": self._fur_scheda(mopr),
                     "CMA": r.get("cma") or mopr.get("cma"),
                     "CMC": mopr.get("cmc"),
                     "CMR": mopr.get("cmr"),
@@ -467,7 +555,7 @@ class PacchettoGNA:
         righe += [
             "", "Come conferire:",
             "  1. Aprire " + qgz.name + " in QGIS.",
-            "  2. Attivare il Plugin GNA 1.6.0 (disponibile separatamente dal Geoportale GNA).",
+            "  2. Attivare il Plugin GNA aggiornato (1.6.1 o successivo, disponibile separatamente dal Geoportale GNA).",
             "  3. Scaricare i MOSI già presenti nel perimetro del MOPR.",
             "  4. Risolvere eventuali duplicati e completare i campi elencati sopra.",
             "  5. Usare la funzione 'invia' del Plugin GNA.",
