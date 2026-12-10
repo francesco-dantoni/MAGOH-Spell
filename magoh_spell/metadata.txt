@@ -2,7 +2,6 @@
 name=MAGOH Spell
 qgisMinimumVersion=3.34
 qgisMaximumVersion=4.99
-supportsQt6=True
 description=Manage, query and convert MAGOH archaeological records in QGIS and prepare GNA 1.6.0 projects.
 description[it]=Gestione, consultazione e interoperabilità dei dati archeologici MAGOH e GNA in QGIS.
 version=1.0
