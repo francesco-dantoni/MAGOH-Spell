@@ -1,0 +1,12 @@
+[bandit]
+# Audited false positives for the QGIS plugin repository scanner.
+# B110, B112: try/except/pass and try/except/continue are used on purpose for
+#   optional UI and cleanup steps where a failure must not interrupt QGIS.
+# B105: api_client.py clears the session token by setting it to an empty
+#   string; no password or token is stored in the code.
+# B405, B314: xml.etree parses only the QGIS project and style files bundled
+#   with the plugin (GNA template) or written by QGIS in the local GeoPackage.
+#   Python's expat parser does not resolve external entities.
+# B608: SQL statements are built only from table and column names defined in
+#   the plugin's own schema; user values are always passed as parameters.
+skips = B105,B110,B112,B314,B405,B608
